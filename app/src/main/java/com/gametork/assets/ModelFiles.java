@@ -1,0 +1,17 @@
+package com.gametork.assets;
+import java.io.*;import java.net.*;import java.security.*;import java.util.*;
+final class ModelFiles {
+ interface Progress{void update(String s);}
+ record Spec(String filename,String url,String sha,long reserve){}
+ static final String BASE="https://huggingface.co/second-state/Realistic_Vision_V6.0_B1-GGUF/resolve/main/realisticVisionV60B1_v51HyperVAE-";
+ static final Spec Q4=new Spec("realistic-q4.gguf",BASE+"Q4_0.gguf","04b3a83ff7511dca57e4733d7093f3f5eefd6dc88b1b44ed97279119ccecfa26",1700000000L);
+ static final Spec Q8=new Spec("realistic-q8.gguf",BASE+"Q8_0.gguf","1325806de9a9a552c143fee1912a21aface359e01b7330ac72dce5aca9c193da",1900000000L);
+ static final Spec MASK=new Spec("u2netp.onnx","https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx","309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8",5000000L);
+ static File path(File dir,Spec s){return new File(dir,s.filename);}
+ static boolean ready(File dir,Spec s){File f=path(dir,s);return f.isFile()&&new File(dir,s.filename+".verified").isFile()&&f.length()>0;}
+ static void check()throws InterruptedIOException{if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("İşlem iptal edildi.");}
+ static String hash(File f)throws Exception{MessageDigest d=MessageDigest.getInstance("SHA-256");try(InputStream in=new BufferedInputStream(new FileInputStream(f))){byte[] b=new byte[262144];int k;while((k=in.read(b))!=-1){check();d.update(b,0,k);}}StringBuilder s=new StringBuilder();for(byte b:d.digest())s.append(String.format(Locale.ROOT,"%02x",b&255));return s.toString();}
+ static void install(File dir,Spec s,Progress cb)throws Exception{dir.mkdirs();File f=path(dir,s),mark=new File(dir,s.filename+".verified"),tmp=new File(dir,s.filename+".part");if(ready(dir,s))return;if(f.isFile()&&hash(f).equals(s.sha)){mark.createNewFile();return;}f.delete();mark.delete();if(dir.getUsableSpace()<s.reserve-tmp.length()+100000000L)throw new IOException("Yeterli depolama alanı yok.");long offset=tmp.length();
+ HttpURLConnection c=(HttpURLConnection)new URL(s.url).openConnection();c.setInstanceFollowRedirects(true);c.setConnectTimeout(25000);c.setReadTimeout(30000);if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");try{int code=c.getResponseCode();if(code==416){if(hash(tmp).equals(s.sha)){if(!tmp.renameTo(f))throw new IOException("Dosya taşınamadı");mark.createNewFile();return;}tmp.delete();throw new IOException("Kısmi indirme bozuk. Yeniden kurun.");}if(code!=200&&code!=206)throw new IOException("İndirme HTTP "+code);if(code==200)offset=0;else if(!String.valueOf(c.getHeaderField("Content-Range")).startsWith("bytes "+offset+"-"))throw new IOException("İndirme aralığı geçersiz.");long total=c.getContentLengthLong();if(total>0)total+=offset;long received=offset,last=0;try(InputStream in=new BufferedInputStream(c.getInputStream());OutputStream out=new BufferedOutputStream(new FileOutputStream(tmp,offset>0))){byte[] b=new byte[262144];int k;while((k=in.read(b))!=-1){check();out.write(b,0,k);received+=k;long t=System.currentTimeMillis();if(t-last>700){cb.update(s.filename+" · "+(total>0?(received*100/total)+"%":received/1000000+" MB"));last=t;}}}}finally{c.disconnect();}
+ cb.update("Model bütünlüğü doğrulanıyor…");if(!hash(tmp).equals(s.sha)){tmp.delete();throw new IOException("Model SHA-256 doğrulaması başarısız.");}if(!tmp.renameTo(f))throw new IOException("Model kaydedilemedi.");mark.createNewFile();}
+}
